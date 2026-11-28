@@ -33,6 +33,7 @@ Seule la **dernière version publiée** reçoit des correctifs (projet en préve
 
 - Les failles des clients torrent pilotés (qBittorrent, Transmission, Deluge, ruTorrent) : signalez-les à leurs projets.
 - Un master exposé sans proxy TLS alors que la documentation demande de ne pas le faire (`MASTER_ADMIN_LISTEN`).
+- Un proxy déclaré de confiance (`MASTER_ADMIN_TRUSTED_PROXIES`) mal configuré ou compromis.
 - Un accès physique à la machine, ou un compte root local déjà compromis.
 - Les attaques par déni de service volumétriques contre un port exposé sur Internet.
 

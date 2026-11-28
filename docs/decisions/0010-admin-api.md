@@ -30,4 +30,9 @@ Fichiers : `master/src/admin/` (`api.rs`, `password.rs`, `session.rs`), `master/
 - **Interface web** : premier jet livré, cf. [ADR 0011](0011-web-ui.md).
 - **TOTP / passkey** : phase ultérieure, comme prévu par la spec. Un seul rôle (administrateur) ; création de comptes supplémentaires via l'API non prévue.
 - Les sessions sont en mémoire : pas de révocation ciblée depuis l'API (la déconnexion et le changement de mot de passe suffisent pour le POC).
-- Derrière un proxy, l'IP vue est celle du proxy (pas de confiance accordée à `X-Forwarded-For`) : l'anti brute-force par IP s'y réduit à une limite globale ; le seuil par compte reste efficace.
+- Sans proxy de confiance déclaré, l'IP vue derrière un proxy est celle du proxy : l'anti brute-force par IP s'y réduit à une limite globale (voir ci-dessous).
+
+## Reverse proxy (rc.8)
+- `--admin-trusted-proxy` / `MASTER_ADMIN_TRUSTED_PROXIES` (adresses ou plages, `/0` refusé), vide par défaut. `X-Forwarded-For` n'est lu que si la connexion vient d'un tel proxy, de droite à gauche jusqu'à la première adresse non fiable (`proxy.rs`). L'anti brute-force, le ticket TOTP et le journal utilisent cette adresse.
+- **Premier compte** : la boucle locale ne suffisait pas, un proxy sur la même machine s'y présente aussi (un master neuf publié derrière un proxy pouvait être pris par le premier venu). Il faut désormais la boucle locale, un `Host` local et aucun en-tête de proxy (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`). Un proxy qui masquerait à la fois le nom demandé et ces en-têtes resterait indétectable, mais casserait alors le contrôle d'origine de l'interface. `MASTER_ADMIN_ALLOW_REMOTE_SETUP` est inchangé.
+- `X-Forwarded-Proto` reste cru sans déclaration : il ne fait qu'ajouter `Secure` au cookie du demandeur, et l'exiger retirerait cette protection aux installations existantes.

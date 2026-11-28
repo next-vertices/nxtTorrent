@@ -9,6 +9,8 @@ and never open a control port.
 
 ## Quick start
 
+Installing for real? Follow **[Add a node](docs/guides/add-node.md)** for the machines that run your torrent clients.
+
 ```bash
 # Master: the CA and the database are created on first run (--san = name/IP the agents use to reach it)
 master --data-dir ./data pair-code --label ssd --label vpn-ch     # one-time code (15 min), labels set by the admin
@@ -80,6 +82,80 @@ curl -b jar http://127.0.0.1:7080/api/stats/disks                 # free space p
 curl -b jar http://127.0.0.1:7080/api/stats/multitrackers         # what Multi-trackers earns (space saved, extra upload)
 ```
 
+### Behind a reverse proxy
+
+The web interface speaks plain HTTP: to reach it from another machine, put it behind a reverse proxy that serves HTTPS.
+
+1. Give it its own host name (`nxt.example.org`). Serving it under a sub-path (`/nxt/`) is not supported.
+2. Tell the master which proxy to believe: `MASTER_ADMIN_TRUSTED_PROXIES=127.0.0.1` (or `--admin-trusted-proxy`;
+   addresses or CIDR ranges, comma-separated). Without it every visitor appears with the proxy's address, so a few
+   wrong passwords from a stranger also lock you out, and the log cannot say who did what.
+3. Proxy on **another machine**: also set `MASTER_ADMIN_LISTEN=<address>:7080` and `MASTER_ADMIN_ALLOW_REMOTE=1`, and
+   trust that machine's address. That link is unencrypted: keep it on a network you trust and let only the proxy reach
+   the port.
+4. The first account cannot be created through the proxy. Use `nxt-master --data-dir <dir> admin set-password
+   --username admin` on the master, or an SSH tunnel (`ssh -L 7080:127.0.0.1:7080 master`, then
+   `http://localhost:7080`).
+
+> Only the web interface (7080) goes through an HTTP proxy. The agents' port (**7443**) uses mutual TLS: never let a
+> proxy terminate its TLS. Expose it directly, or relay it as raw TCP.
+
+The proxy must keep the `Host` header, set `X-Forwarded-For` and `X-Forwarded-Proto`, and pass WebSockets
+(`/api/live`).
+
+**Caddy** (does all of it by default):
+
+```caddyfile
+nxt.example.org {
+    reverse_proxy 127.0.0.1:7080
+}
+```
+
+**nginx:**
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    server_name nxt.example.org;
+    ssl_certificate     /etc/ssl/nxt/fullchain.pem;
+    ssl_certificate_key /etc/ssl/nxt/privkey.pem;
+    client_max_body_size 5m;   # .torrent uploads
+
+    location / {
+        proxy_pass http://127.0.0.1:7080;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $http_host;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
+    }
+}
+```
+
+**Traefik** (file provider):
+
+```yaml
+http:
+  routers:
+    nxt:
+      rule: "Host(`nxt.example.org`)"
+      service: nxt
+      tls: {}
+  services:
+    nxt:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:7080"
+```
+
+Behind several proxies in a row (a CDN, then your own), list every one of them.
+
 ### Several administrators
 
 The first account is created on first start. More are created from the **Users** page: you choose a **temporary
@@ -90,6 +166,9 @@ phone, or delete an account (which closes its sessions). You cannot delete or re
 account" asks for your current password). Details: [docs/decisions/0023-comptes-multiples.md](docs/decisions/0023-comptes-multiples.md).
 
 ### Install an agent with one command
+
+Step-by-step guide (client settings, manual, Docker and Windows installations, troubleshooting):
+**[Add a node](docs/guides/add-node.md)**.
 
 "Pairing" page → "Install on a Linux server": choose the server's torrent client, copy the generated command and paste
 it over SSH. It creates an unprivileged system account, writes the configuration with mode 0600, installs the hardened

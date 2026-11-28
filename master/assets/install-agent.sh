@@ -23,6 +23,9 @@ die() { printf '\nErreur : %s\n' "$1" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "exécutez ce script en root (sudo)."
 [ "$(uname -s)" = "Linux" ] || die "ce script ne gère que Linux ; voir le README pour Windows."
 command -v systemctl >/dev/null 2>&1 || die "systemd est requis (systemctl introuvable)."
+# Refus AVANT toute modification : binaire, configuration et code d'appairage restent intacts.
+[ ! -e /var/lib/nxt-agent/agent.key ] \
+  || die "ce nœud est déjà appairé ; rien n'a été modifié. Pour le réappairer : systemctl stop nxt-agent, supprimez /var/lib/nxt-agent, puis relancez la commande."
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
@@ -134,11 +137,11 @@ else
 fi
 if [ "$RUNAS" = "su -s /bin/sh nxt-agent -c" ]; then
   su -s /bin/sh nxt-agent -c "/usr/local/bin/nxt-agent --data-dir /var/lib/nxt-agent pair '$MASTER' '$CODE'" \
-    || die "appairage refusé (code expiré ou déjà utilisé ? master injoignable ?). Générez un nouveau code dans l'interface."
+    || die "appairage impossible : la cause est sur la ligne « Error: » ci-dessus. Corrigez-la, puis générez une nouvelle commande dans l'interface."
 else
   # shellcheck disable=SC2086
   $RUNAS /usr/local/bin/nxt-agent --data-dir /var/lib/nxt-agent pair "$MASTER" "$CODE" \
-    || die "appairage refusé (code expiré ou déjà utilisé ? master injoignable ?). Générez un nouveau code dans l'interface."
+    || die "appairage impossible : la cause est sur la ligne « Error: » ci-dessus. Corrigez-la, puis générez une nouvelle commande dans l'interface."
 fi
 
 # ---- 7. Démarrage ------------------------------------------------------------------------------------------------

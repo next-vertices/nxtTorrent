@@ -226,8 +226,20 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/api/audit", get(audit)) // Tout le reste = l'interface web (fichiers statiques embarqués) ; /api/* inconnu = 404 JSON.
         .fallback(axum::routing::any(super::ui::handler))
         .layer(middleware::from_fn(guard))
+        .layer(middleware::from_fn_with_state(state.clone(), real_client))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
+}
+
+/// Derrière un proxy de confiance, la suite du traitement (anti force brute, ticket TOTP, journal) voit l'adresse du
+/// visiteur et non celle du proxy.
+async fn real_client(State(st): State<Arc<AdminState>>, mut req: Request, next: Next) -> Response {
+    if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+        let ip = super::proxy::client_ip(addr.ip(), req.headers(), &st.settings.trusted_proxies);
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::new(ip, addr.port())));
+    }
+    next.run(req).await
 }
 
 /// CSRF + en-têtes de sécurité sur toutes les réponses.
@@ -391,13 +403,14 @@ pub fn valid_username(u: &str) -> bool {
 async fn setup(
     State(st): State<Arc<AdminState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(c): Json<Credentials>,
 ) -> ApiResult<Response> {
-    if !setup_allowed(addr.ip(), &st.settings) {
+    if !setup_allowed(addr.ip(), &headers, &st.settings) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "l'initialisation n'est possible que depuis la machine locale (ou via `master admin set-password`, \
-             ou avec MASTER_ADMIN_ALLOW_REMOTE_SETUP=1 si le port n'est exposé qu'en local)",
+            "l'initialisation n'est possible que depuis la machine locale, sans reverse proxy (tunnel SSH, ou \
+             `master admin set-password` ; MASTER_ADMIN_ALLOW_REMOTE_SETUP=1 si le port n'est exposé qu'en local)",
         ));
     }
     if !valid_username(&c.username) {
@@ -425,9 +438,9 @@ async fn setup(
     Ok((StatusCode::CREATED, Json(json!({ "ok": true }))).into_response())
 }
 
-/// Le premier compte se crée depuis la machine locale, sauf option explicite (cf. `AdminSettings`).
-fn setup_allowed(ip: IpAddr, settings: &AdminSettings) -> bool {
-    ip.is_loopback() || settings.allow_remote_setup
+/// Le premier compte se crée directement depuis la machine locale, sauf option explicite (cf. `AdminSettings`).
+fn setup_allowed(ip: IpAddr, headers: &HeaderMap, settings: &AdminSettings) -> bool {
+    settings.allow_remote_setup || super::proxy::is_direct_local(ip, headers)
 }
 
 async fn login(
@@ -3046,16 +3059,24 @@ mod tests {
             allow_remote_setup: true,
             ..AdminSettings::default()
         };
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("localhost:7080"));
         for local in ["127.0.0.1", "::1", "127.0.0.2"] {
-            assert!(setup_allowed(local.parse().unwrap(), &strict), "{local}");
+            assert!(
+                setup_allowed(local.parse().unwrap(), &h, &strict),
+                "{local}"
+            );
         }
         for remote in ["172.18.0.1", "192.168.1.20", "203.0.113.9", "2001:db8::1"] {
             let ip: IpAddr = remote.parse().unwrap();
             assert!(
-                !setup_allowed(ip, &strict),
+                !setup_allowed(ip, &h, &strict),
                 "{remote} doit être refusé par défaut"
             );
-            assert!(setup_allowed(ip, &open), "{remote} autorisé avec l'option");
+            assert!(
+                setup_allowed(ip, &h, &open),
+                "{remote} autorisé avec l'option"
+            );
         }
     }
 }

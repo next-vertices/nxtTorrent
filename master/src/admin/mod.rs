@@ -7,6 +7,7 @@ pub mod api;
 pub mod describe;
 pub mod install;
 pub mod password;
+pub mod proxy;
 pub mod session;
 pub mod totp;
 pub mod ui;
@@ -34,6 +35,8 @@ pub struct AdminSettings {
     pub remember_absolute_timeout: Duration,
     /// Autorise une adresse d'écoute non locale (à placer derrière un proxy TLS).
     pub allow_remote: bool,
+    /// Reverse proxys dont l'en-tête `X-Forwarded-For` donne l'adresse du visiteur (anti force brute, journal).
+    pub trusted_proxies: Vec<proxy::TrustedProxy>,
     /// Autorise la création du premier compte depuis une adresse non locale. Nécessaire dans Docker, où
     /// l'hôte apparaît au conteneur comme une machine distante ; à n'activer que si le port est publié
     /// sur 127.0.0.1 de l'hôte (ou protégé autrement) : tant qu'aucun compte n'existe, QUICONQUE atteint
@@ -60,6 +63,7 @@ impl Default for AdminSettings {
             remember_idle_timeout: Duration::from_secs(7 * 86_400),
             remember_absolute_timeout: Duration::from_secs(30 * 86_400),
             allow_remote: false,
+            trusted_proxies: Vec::new(),
             allow_remote_setup: false,
             agent_port: 7443,
             agent_hosts: Vec::new(),

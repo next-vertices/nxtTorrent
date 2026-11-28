@@ -528,6 +528,78 @@ async fn remembered_sessions_outlive_idle_timeout_and_can_be_revoked() {
     assert_eq!(b.get("/api/nodes").await.status, StatusCode::UNAUTHORIZED);
 }
 
+/// Requête telle qu'un reverse proxy la relaie.
+async fn proxied(s: &Srv, path: &str, visitor: &str, pw: &str) -> StatusCode {
+    reqwest::Client::new()
+        .post(format!("{}{path}", s.base))
+        .header("X-Requested-With", "nxt")
+        .header("X-Forwarded-For", visitor)
+        .json(&json!({ "username": "alice", "password": pw }))
+        .send()
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn first_account_cannot_be_created_through_a_local_proxy() {
+    let s = start(AdminSettings::default()).await;
+    assert_eq!(
+        proxied(&s, "/api/setup", "203.0.113.7", PW).await,
+        StatusCode::FORBIDDEN
+    );
+    // Proxy qui n'ajoute aucun en-tête de transfert mais conserve le nom public demandé.
+    let r = reqwest::Client::new()
+        .post(format!("{}/api/setup", s.base))
+        .header("X-Requested-With", "nxt")
+        .header("Host", "nxt.example.org")
+        .json(&json!({ "username": "alice", "password": PW }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    setup_and_login(&s).await;
+}
+
+#[tokio::test]
+async fn behind_a_trusted_proxy_failures_block_only_their_author() {
+    for trusted in [true, false] {
+        let s = start(AdminSettings {
+            trusted_proxies: if trusted {
+                vec!["127.0.0.1".parse().unwrap()]
+            } else {
+                Vec::new()
+            },
+            max_failures_per_ip: 2,
+            ..AdminSettings::default()
+        })
+        .await;
+        setup_and_login(&s).await;
+        for _ in 0..2 {
+            assert_eq!(
+                proxied(&s, "/api/login", "203.0.113.7", "Wrong-Password-1").await,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert_eq!(
+            proxied(&s, "/api/login", "203.0.113.7", PW).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        // Un autre visiteur : épargné si le proxy est de confiance ; sinon l'en-tête est ignoré (impossible d'esquiver
+        // le blocage en changeant l'adresse annoncée).
+        let expected = if trusted {
+            StatusCode::OK
+        } else {
+            StatusCode::TOO_MANY_REQUESTS
+        };
+        assert_eq!(
+            proxied(&s, "/api/login", "198.51.100.9", PW).await,
+            expected,
+            "proxy de confiance : {trusted}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn logout_and_password_change_close_sessions() {
     let s = start(AdminSettings::default()).await;

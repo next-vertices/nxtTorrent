@@ -68,6 +68,9 @@ pub fn launch_args(data_dir: &Path, name: &str, a: &ServeArgs) -> Vec<OsString> 
     if a.admin_allow_remote {
         v.push("--admin-allow-remote".into());
     }
+    for p in &a.admin_trusted_proxies {
+        v.extend(["--admin-trusted-proxy".into(), p.into()]);
+    }
     if !a.tracker_listen.is_empty() {
         v.extend(["--tracker-listen".into(), a.tracker_listen.clone().into()]);
         if !a.tracker_url.is_empty() {
@@ -140,6 +143,7 @@ mod tests {
             admin_listen: "127.0.0.1:7080".into(),
             admin_allow_remote: false,
             admin_allow_remote_setup: false,
+            admin_trusted_proxies: vec!["127.0.0.1".into()],
             agent_binary_url: String::new(),
             agent_binary_sha256: String::new(),
             tracker_listen: String::new(),
@@ -166,7 +170,9 @@ mod tests {
                 "--san",
                 "10.0.0.5",
                 "--admin-listen",
-                "127.0.0.1:7080"
+                "127.0.0.1:7080",
+                "--admin-trusted-proxy",
+                "127.0.0.1"
             ]
         );
         assert!(!s.join(" ").contains("secret-topic"));

@@ -63,7 +63,14 @@ grep -q 'PAIR user=nxt-agent args=.*--data-dir /var/lib/nxt-agent pair master.ex
 grep -q 'SYSTEMCTL enable --now nxt-agent' /tmp/calls.log || fail "démarrage"
 # Rejouer le script ne casse rien (compte déjà présent).
 sh /t/install.sh >/dev/null
-echo "OK : script d'installation vérifié (compte, droits 0600/0700, échappement du mot de passe, unité, appairage sous nxt-agent, démarrage, idempotence)"
+# Nœud déjà appairé : refus avant toute modification et sans appairage.
+touch /var/lib/nxt-agent/agent.key
+before="$(sha256sum /etc/nxt/agent.env)"; calls="$(wc -l < /tmp/calls.log)"
+if NXT_CLIENT_PASSWORD=autre sh /t/install.sh >/tmp/again.log 2>&1; then fail "un nœud appairé doit être refusé"; fi
+grep -q "déjà appairé" /tmp/again.log || fail "message : $(cat /tmp/again.log)"
+[ "$(sha256sum /etc/nxt/agent.env)" = "$before" ] || fail "configuration modifiée"
+[ "$(wc -l < /tmp/calls.log)" = "$calls" ] || fail "appels inattendus après le refus"
+echo "OK : script d'installation vérifié (compte, droits 0600/0700, échappement du mot de passe, unité, appairage sous nxt-agent, démarrage, idempotence, refus si déjà appairé)"
 IN
 
 # Git Bash (Windows) : chemin hôte natif pour Docker et pas de conversion automatique de /t.

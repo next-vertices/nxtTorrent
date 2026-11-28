@@ -73,6 +73,14 @@ struct ServeArgs {
         default_value = "false"
     )]
     admin_allow_remote: bool,
+    /// Reverse proxy(s) placé(s) devant l'interface (adresse ou plage CIDR, séparées par des virgules) : leur
+    /// en-tête `X-Forwarded-For` donne l'adresse réelle du visiteur. Vide = en-tête ignoré.
+    #[arg(
+        long = "admin-trusted-proxy",
+        env = "MASTER_ADMIN_TRUSTED_PROXIES",
+        value_delimiter = ','
+    )]
+    admin_trusted_proxies: Vec<String>,
     /// URL de webhook notifiée des transitions online/offline confirmées. Peut contenir un secret :
     /// préférer MASTER_WEBHOOK_URL ou le fichier <data-dir>/webhook_url (jamais loggée).
     #[arg(long, env = "MASTER_WEBHOOK_URL", hide_env_values = true)]
@@ -347,7 +355,15 @@ async fn run_master(
         master::admin::install::valid_binary(&a.agent_binary_url, &a.agent_binary_sha256),
         "MASTER_AGENT_BINARY_URL doit être une URL https accompagnée de MASTER_AGENT_BINARY_SHA256 (64 hexadécimaux minuscules, ou amd64=<sha>,arm64=<sha> si l'URL contient {{arch}})"
     );
+    let trusted_proxies = a
+        .admin_trusted_proxies
+        .iter()
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| p.parse())
+        .collect::<Result<Vec<master::admin::proxy::TrustedProxy>, _>>()
+        .map_err(anyhow::Error::msg)?;
     let admin_settings = master::admin::AdminSettings {
+        trusted_proxies,
         allow_remote: a.admin_allow_remote,
         allow_remote_setup: a.admin_allow_remote_setup,
         agent_port: a
