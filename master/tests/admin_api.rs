@@ -854,6 +854,46 @@ async fn torrent_management_validates_input_and_reports_state() {
         StatusCode::OK
     );
     assert_eq!(c.get("/api/torrents").await.body["total"], 0);
+    // Réajouté après suppression : ce sont les NOUVEAUX labels qui comptent, jamais les anciens.
+    let r = c
+        .post(
+            "/api/torrents",
+            json!({ "infohash": ih, "save_subdir": "movies", "requires": ["ssd"] }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(
+        c.get("/api/torrents").await.body["items"][0]["requires"],
+        json!(["ssd"])
+    );
+    // Torrent actif : un second ajout n'est pas un « succès » qui ignorerait ses options.
+    let r = c
+        .post(
+            "/api/torrents",
+            json!({ "infohash": ih, "save_subdir": "movies", "requires": ["tor"] }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(
+        c.get("/api/torrents").await.body["items"][0]["requires"],
+        json!(["ssd"]),
+        "le placement existant n'a pas bougé"
+    );
+    assert_eq!(
+        c.call(Method::DELETE, &format!("/api/torrents/{ih}"), None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    // Supprimé avec un autre dossier : refus explicite plutôt qu'un dossier ignoré.
+    let r = c
+        .post(
+            "/api/torrents",
+            json!({ "infohash": ih, "save_subdir": "autre" }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(c.get("/api/torrents").await.body["total"], 0);
     assert_eq!(
         c.call(
             Method::DELETE,

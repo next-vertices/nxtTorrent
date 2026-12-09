@@ -128,6 +128,7 @@ impl From<ManageError> for ApiError {
         match e {
             ManageError::Invalid(m) if m.contains("inconnu") => Self::new(StatusCode::NOT_FOUND, m),
             ManageError::Invalid(m) => Self::new(StatusCode::BAD_REQUEST, m),
+            ManageError::Conflict(m) => Self::new(StatusCode::CONFLICT, m),
             ManageError::Store(e) => e.into(),
         }
     }

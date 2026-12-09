@@ -42,6 +42,9 @@ pub struct NewTorrent {
 pub enum ManageError {
     #[error("requête invalide: {0}")]
     Invalid(String),
+    /// La demande contredit l'état existant : on la refuse plutôt que d'ignorer en silence une partie de ses options.
+    #[error("conflit: {0}")]
+    Conflict(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -134,7 +137,25 @@ impl Core {
             has_file: file.is_some(),
         };
         if !self.store.insert_torrent(&def, file)? {
-            // Déjà connu : idempotent ; on le ressuscite s'il avait été supprimé.
+            // Déjà connu. Jamais de « succès » qui ignorerait les options demandées (labels, dossier, réplication) :
+            // un torrent actif est refusé ; un torrent supprimé est ressuscité avec les NOUVELLES options.
+            let known = self.store.get_torrent(&ih)?;
+            match known {
+                Some(old) if !old.deleted => {
+                    return Err(ManageError::Conflict(
+                        "ce torrent existe déjà : modifiez ses labels depuis sa fiche".into(),
+                    ));
+                }
+                Some(old) if old.save_subdir != def.save_subdir => {
+                    return Err(ManageError::Conflict(format!(
+                        "ce torrent a été supprimé avec le dossier « {} » ; réajoutez-le avec le même dossier",
+                        old.save_subdir
+                    )));
+                }
+                _ => {}
+            }
+            self.store
+                .set_torrent_placement(&ih, &def.requires, def.replicate_group.as_deref())?;
             self.store
                 .set_torrent_flag(&ih, TorrentFlag::Deleted, false)?;
         }

@@ -6,7 +6,7 @@
   import Dialog from './ui/Dialog.svelte';
   import Button from './ui/Button.svelte';
   import Select from './ui/Select.svelte';
-  import ChipInput from './ui/ChipInput.svelte';
+  import LabelPicker from './ui/LabelPicker.svelte';
   import Icon from './ui/Icon.svelte';
 
   /**
@@ -22,7 +22,6 @@
   let group = $state(torrents.length === 1 ? (torrents[0].replicate_group ?? '') : '');
   let error = $state('');
   let busy = $state(false);
-  let chips = $state();
 
   const groupOptions = $derived([
     { value: '', label: tr('Aucune réplication') },
@@ -31,7 +30,6 @@
 
   async function save(e) {
     e?.preventDefault();
-    if (!chips.flush()) return;
     busy = true;
     try {
       const r = await api('POST', '/torrents/bulk', {
@@ -56,7 +54,7 @@
   <form id="placement" class="stack-lg" onsubmit={save}>
     <div class="stack">
       <span class="lab">{tr('Labels requis')}</span>
-      <ChipInput bind:this={chips} bind:value={requires} bind:error suggestions={nodeLabels} placeholder={tr('vpn-ch, ssd…')} />
+      <LabelPicker bind:value={requires} options={nodeLabels} label={tr('Labels requis')} />
       <small class="hint"><Rich text={tr('Le torrent ne va que sur un nœud qui porte **tous** ces labels. Aucun label : n\'importe quel nœud convient. Utile pour réserver des torrents à un nœud derrière un VPN, sur SSD…')} /></small>
     </div>
 

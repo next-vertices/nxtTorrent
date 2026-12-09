@@ -7,16 +7,18 @@
   import Segmented from './ui/Segmented.svelte';
   import Field from './ui/Field.svelte';
   import Input from './ui/Input.svelte';
+  import Select from './ui/Select.svelte';
+  import LabelPicker from './ui/LabelPicker.svelte';
   import Textarea from './ui/Textarea.svelte';
   import Icon from './ui/Icon.svelte';
 
-  let { onclose, ondone } = $props();
+  let { nodeLabels = [], onclose, ondone } = $props();
 
   const MAX_FILE = 4 * 1024 * 1024; // identique à la limite du serveur
   let mode = $state('file');
   let links = $state('');
   let subdir = $state('');
-  let requires = $state('');
+  let requires = $state([]);
   let group = $state('');
   let advanced = $state(false);
   let items = $state([]); // [{ id, label, status, message }]
@@ -52,7 +54,7 @@
 
   const options = () => ({
     save_subdir: subdir.trim(),
-    requires: requires.trim().split(/[\s,]+/).filter(Boolean).join(','),
+    requires: requires.join(','),
     replicate_group: group.trim(),
   });
 
@@ -107,6 +109,10 @@
     if (!items.some((i) => i.status === 'error')) onclose();
   }
 
+  const groupOptions = $derived([
+    { value: '', label: tr('Aucune réplication') },
+    ...nodeLabels.map((l) => ({ value: l, label: tr('Répliquer vers « {l} »', { l }) })),
+  ]);
   const pending = $derived(mode === 'file' ? files.length : links.split('\n').filter((l) => l.trim()).length);
 </script>
 
@@ -154,10 +160,10 @@
             <Input bind:value={subdir} placeholder={tr('films/2025')} autocomplete="off" />
           </Field>
           <Field label={tr('Labels requis')} optional hint={tr("Le torrent n'ira que sur un nœud portant tous ces labels. Laissez vide pour n'importe quel nœud.")}>
-            <Input bind:value={requires} placeholder={tr('vpn-ch ssd')} autocomplete="off" />
+            <LabelPicker bind:value={requires} options={nodeLabels} label={tr('Labels requis')} />
           </Field>
           <Field label={tr('Groupe de réplication')} optional hint={tr('À la fin du téléchargement, une copie est placée sur les nœuds portant ce label.')}>
-            <Input bind:value={group} placeholder={tr('miroir')} autocomplete="off" />
+            <Select bind:value={group} options={groupOptions} label={tr('Groupe de réplication')} />
           </Field>
         </div>
       {/if}

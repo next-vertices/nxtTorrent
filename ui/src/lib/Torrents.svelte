@@ -433,7 +433,7 @@
 {/if}
 
 {#if adding}
-  <AddTorrent onclose={() => (adding = false)} ondone={(n) => { toast.success(tr('{n} torrent ajouté.|{n} torrents ajoutés.', { n })); load(); }} />
+  <AddTorrent {nodeLabels} onclose={() => (adding = false)} ondone={(n) => { toast.success(tr('{n} torrent ajouté.|{n} torrents ajoutés.', { n })); load(); }} />
 {/if}
 
 {#if sheetHash}
