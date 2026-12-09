@@ -457,6 +457,24 @@ impl TorrentClient for QbitClient {
         r.bytes().await.map(|b| b.to_vec()).map_err(http_err)
     }
 
+    async fn detail(&self, h: &str) -> Result<proto::pb::TorrentDetail, ClientError> {
+        let get = |path: &'static str| async move {
+            self.send(|| {
+                let mut u = self.url(path)?;
+                u.query_pairs_mut().append_pair("hash", h);
+                Ok(self.http.get(u))
+            })
+            .await?
+            .json::<serde_json::Value>()
+            .await
+            .map_err(|e| ClientError::Protocol(e.without_url().to_string()))
+        };
+        let files = get("api/v2/torrents/files").await?;
+        let trackers = get("api/v2/torrents/trackers").await?;
+        let props = get("api/v2/torrents/properties").await.unwrap_or_default();
+        Ok(parse_detail(&files, &trackers, &props))
+    }
+
     async fn add_tracker(&self, h: &str, url: &str) -> Result<(), ClientError> {
         // qBittorrent ignore les doublons : idempotent d'office.
         let form = [("hash", h.to_owned()), ("urls", url.to_owned())];
@@ -539,9 +557,100 @@ impl TorrentClient for QbitClient {
     }
 }
 
+/// Détail d'un torrent depuis les trois réponses de l'API (fichiers, trackers, propriétés).
+pub fn parse_detail(
+    files: &serde_json::Value,
+    trackers: &serde_json::Value,
+    props: &serde_json::Value,
+) -> proto::pb::TorrentDetail {
+    use proto::pb::{FileInfo, TrackerState};
+    let files = files
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|f| FileInfo {
+                    path: f["name"].as_str().unwrap_or_default().to_owned(),
+                    size: f["size"].as_u64().unwrap_or(0),
+                    progress: f["progress"].as_f64().unwrap_or(0.0) as f32,
+                    // 0 ignoré, 1 normal, 6-7 haute.
+                    priority: match f["priority"].as_u64().unwrap_or(1) {
+                        0 => 0,
+                        1..=3 => 1,
+                        _ => 2,
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let trackers = trackers
+        .as_array()
+        .map(|a| {
+            a.iter()
+                // Les trois premières lignes (DHT, PeX, LSD) ne sont pas des trackers.
+                .filter(|t| !t["url"].as_str().unwrap_or_default().starts_with("**"))
+                .map(|t| TrackerState {
+                    host: t["url"].as_str().unwrap_or_default().to_owned(),
+                    status: match t["status"].as_u64().unwrap_or(99) {
+                        0 => 1,
+                        1 => 2,
+                        2 => 3,
+                        3 => 4,
+                        4 => 5,
+                        _ => 0,
+                    },
+                    seeds: u32::try_from(t["num_seeds"].as_i64().unwrap_or(0).max(0)).unwrap_or(0),
+                    leechers: u32::try_from(t["num_leeches"].as_i64().unwrap_or(0).max(0))
+                        .unwrap_or(0),
+                    message: t["msg"].as_str().unwrap_or_default().to_owned(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    proto::pb::TorrentDetail {
+        files,
+        trackers,
+        piece_size: props["piece_size"].as_u64().unwrap_or(0),
+        comment: props["comment"].as_str().unwrap_or_default().to_owned(),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_skips_dht_rows_and_maps_statuses() {
+        let d = parse_detail(
+            &serde_json::json!([
+                {"name": "a/b.mkv", "size": 10, "progress": 0.5, "priority": 7},
+                {"name": "c.nfo", "size": 1, "progress": 1.0, "priority": 0}
+            ]),
+            &serde_json::json!([
+                {"url": "** [DHT] **", "status": 2},
+                {"url": "https://t.example/announce?passkey=SECRET", "status": 4, "num_seeds": 3, "num_leeches": -1, "msg": "oups"}
+            ]),
+            &serde_json::json!({"piece_size": 4194304, "comment": "x"}),
+        );
+        assert_eq!(
+            (d.files.len(), d.files[0].priority, d.files[1].priority),
+            (2, 2, 0)
+        );
+        assert_eq!(d.trackers.len(), 1);
+        assert_eq!(
+            (
+                d.trackers[0].status,
+                d.trackers[0].seeds,
+                d.trackers[0].leechers
+            ),
+            (5, 3, 0)
+        );
+        // L'URL brute n'est assainie qu'à l'envoi : `clean_detail` la réduit à son hôte.
+        let c = crate::client::clean_detail(d);
+        assert_eq!(c.trackers[0].host, "t.example");
+        assert!(!format!("{c:?}").contains("SECRET"));
+        assert_eq!(c.piece_size, 4_194_304);
+    }
 
     #[test]
     fn state_mapping() {

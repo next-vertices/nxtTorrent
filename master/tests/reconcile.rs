@@ -206,6 +206,58 @@ async fn scheduler_respects_labels_load_and_keeps_pending() {
 }
 
 #[tokio::test]
+async fn an_unmanaged_torrent_shows_its_detail_and_is_adopted_then_paused_without_being_re_added() {
+    let m = start_master(settings()).await;
+    let mut a = add_node(&m, &[]).await;
+    a.start().await;
+    let ih = "e".repeat(40);
+    a.qbit
+        .insert(MockTorrent::new(&ih, "downloading", 0.5, "/ailleurs"));
+    eventually("vu par le master", || {
+        m.core
+            .telemetry(&a.id)
+            .torrents
+            .iter()
+            .any(|t| t.infohash == ih)
+    })
+    .await;
+
+    // Détail à la demande : fichiers et propriétés lus dans le client, via le tunnel.
+    let d = m.core.torrent_detail_node(&a.id, &ih).await.unwrap();
+    assert_eq!(d.files.len(), 2);
+    assert_eq!(
+        (d.files[0].path.as_str(), d.files[1].priority),
+        ("Film/video.mkv", 0)
+    );
+    assert_eq!(d.piece_size, 262_144);
+    assert!(m
+        .core
+        .torrent_detail_node(&a.id, &"d".repeat(40))
+        .await
+        .is_ok());
+
+    // Adoption puis pause : le torrent n'est ni ré-ajouté ni déplacé, il est seulement mis en pause.
+    m.core
+        .group_set_paused_as("admin", &ih, true)
+        .await
+        .unwrap();
+    eventually("en pause", || {
+        a.qbit
+            .get(&ih)
+            .is_some_and(|t| t.state.starts_with("paused"))
+    })
+    .await;
+    assert_eq!(a.qbit.get(&ih).unwrap().save_path, "/ailleurs");
+    assert_eq!(a.qbit.torrents().len(), 1);
+    assert!(m
+        .core
+        .store
+        .get_torrent(&ih)
+        .unwrap()
+        .is_some_and(|t| !t.deleted && t.paused));
+}
+
+#[tokio::test]
 async fn reconnect_repairs_drift_and_master_stays_source_of_truth() {
     let m = start_master(settings()).await;
     let mut a = add_node(&m, &[]).await;

@@ -1,5 +1,5 @@
 //! Abstraction du client torrent piloté par l'agent (qBittorrent d'abord).
-use proto::pb::{NodeHealth, TorrentInfo};
+use proto::pb::{NodeHealth, TorrentDetail, TorrentInfo};
 use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
@@ -66,10 +66,48 @@ pub trait TorrentClient: Send + Sync + std::fmt::Debug {
             "ce client torrent ne permet pas d'ajouter un tracker".into(),
         ))
     }
+    /// Fichiers et trackers d'un torrent (lecture seule). Par défaut : non supporté. Les hôtes de tracker et les
+    /// messages sont assainis par l'appelant (`clean_detail`).
+    async fn detail(&self, _infohash: &str) -> Result<TorrentDetail, ClientError> {
+        Err(ClientError::Protocol(
+            "ce client torrent ne fournit pas le détail d'un torrent".into(),
+        ))
+    }
     /// Santé réseau du client (port joignable, DHT, connexions). Par défaut : inconnue (`known = false`).
     async fn health(&self) -> Result<NodeHealth, ClientError> {
         Ok(NodeHealth::default())
     }
+}
+
+/// Nombre maximal de fichiers renvoyés dans un détail (au-delà : `files_truncated`).
+pub const MAX_DETAIL_FILES: usize = 2000;
+
+/// Assainit un détail avant envoi : trackers réduits à leur hôte, messages sans URL, chemins relatifs et bornés.
+pub fn clean_detail(mut d: TorrentDetail) -> TorrentDetail {
+    if d.files.len() > MAX_DETAIL_FILES {
+        d.files.truncate(MAX_DETAIL_FILES);
+        d.files_truncated = true;
+    }
+    for f in &mut d.files {
+        f.path = f
+            .path
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(512)
+            .collect::<String>()
+            .trim_start_matches('/')
+            .to_owned();
+        f.progress = f.progress.clamp(0.0, 1.0);
+        f.priority = f.priority.min(2);
+    }
+    d.trackers.truncate(100);
+    for t in &mut d.trackers {
+        t.host = tracker_host(&t.host);
+        t.status = t.status.min(5);
+        t.message = clean_message(&t.message).chars().take(200).collect();
+    }
+    d.comment = clean_message(&d.comment).chars().take(500).collect();
+    d
 }
 
 /// Rend sûr un message venu d'un client torrent avant qu'il quitte le nœud : toute URL est remplacée par son

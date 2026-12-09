@@ -273,6 +273,21 @@ impl TorrentClient for DelugeClient {
         .map(|_| ())
     }
 
+    async fn detail(&self, h: &str) -> Result<proto::pb::TorrentDetail, ClientError> {
+        let fields = [
+            "files",
+            "file_progress",
+            "file_priorities",
+            "trackers",
+            "piece_length",
+            "comment",
+        ];
+        let t = self
+            .call("core.get_torrent_status", json!([h, fields]))
+            .await?;
+        Ok(parse_detail(&t))
+    }
+
     async fn add_tracker(&self, h: &str, url: &str) -> Result<(), ClientError> {
         // `set_torrent_trackers` REMPLACE la liste : on relit l'existante et on y ajoute la nouvelle.
         let st = self
@@ -355,9 +370,74 @@ impl TorrentClient for DelugeClient {
     }
 }
 
+/// Détail d'un torrent depuis `core.get_torrent_status`. Deluge ne donne pas d'état par tracker : statut inconnu.
+pub fn parse_detail(t: &Value) -> proto::pb::TorrentDetail {
+    use proto::pb::{FileInfo, TrackerState};
+    let progress = t["file_progress"].as_array().cloned().unwrap_or_default();
+    let prio = t["file_priorities"].as_array().cloned().unwrap_or_default();
+    let files = t["files"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .enumerate()
+                .map(|(i, f)| FileInfo {
+                    path: f["path"].as_str().unwrap_or_default().to_owned(),
+                    size: f["size"].as_u64().unwrap_or(0),
+                    progress: progress.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                    // 0 ignoré, 1-4 normal, 5-7 haute.
+                    priority: match prio.get(i).and_then(Value::as_u64).unwrap_or(4) {
+                        0 => 0,
+                        1..=4 => 1,
+                        _ => 2,
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let trackers = t["trackers"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|x| TrackerState {
+                    host: x["url"].as_str().unwrap_or_default().to_owned(),
+                    ..Default::default()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    proto::pb::TorrentDetail {
+        files,
+        trackers,
+        piece_size: t["piece_length"].as_u64().unwrap_or(0),
+        comment: t["comment"].as_str().unwrap_or_default().to_owned(),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_maps_files_and_hides_tracker_urls() {
+        let d = parse_detail(&json!({
+            "files": [{"path": "d/a.mkv", "size": 100}, {"path": "d/b", "size": 5}],
+            "file_progress": [0.25, 1.0], "file_priorities": [7, 0],
+            "trackers": [{"url": "https://t.example/announce?k=SECRET", "tier": 0}],
+            "piece_length": 32768, "comment": "c"
+        }));
+        assert_eq!(
+            (
+                d.files[0].priority,
+                d.files[1].priority,
+                d.files[0].progress
+            ),
+            (2, 0, 0.25)
+        );
+        let c = crate::client::clean_detail(d);
+        assert_eq!(c.trackers[0].host, "t.example");
+        assert!(!format!("{c:?}").contains("SECRET"));
+    }
 
     #[test]
     fn state_mapping() {

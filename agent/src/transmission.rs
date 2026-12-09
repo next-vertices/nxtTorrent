@@ -264,6 +264,19 @@ impl TorrentClient for TransmissionClient {
             .map_err(|_| ClientError::Protocol("export illisible".into()))
     }
 
+    async fn detail(&self, h: &str) -> Result<proto::pb::TorrentDetail, ClientError> {
+        let a = self
+            .call(
+                "torrent-get",
+                json!({ "ids": [h], "fields": ["files", "fileStats", "trackerStats", "pieceSize", "comment"] }),
+            )
+            .await?;
+        let t = a["torrents"]
+            .get(0)
+            .ok_or_else(|| ClientError::Protocol("torrent introuvable".into()))?;
+        Ok(parse_detail(t))
+    }
+
     async fn add_tracker(&self, h: &str, url: &str) -> Result<(), ClientError> {
         // Transmission refuse un doublon : on lit d'abord les annonces existantes.
         let a = self
@@ -347,9 +360,113 @@ impl TorrentClient for TransmissionClient {
     }
 }
 
+/// Détail d'un torrent depuis un élément `torrent-get` (champs files, fileStats, trackerStats…).
+pub fn parse_detail(t: &Value) -> proto::pb::TorrentDetail {
+    use proto::pb::{FileInfo, TrackerState};
+    let stats = t["fileStats"].as_array().cloned().unwrap_or_default();
+    let files = t["files"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let len = f["length"].as_u64().unwrap_or(0);
+                    let done = f["bytesCompleted"].as_u64().unwrap_or(0);
+                    let st = stats.get(i);
+                    FileInfo {
+                        path: f["name"].as_str().unwrap_or_default().to_owned(),
+                        size: len,
+                        progress: if len == 0 {
+                            1.0
+                        } else {
+                            (done as f64 / len as f64).min(1.0) as f32
+                        },
+                        priority: if st.is_some_and(|s| s["wanted"].as_bool() == Some(false)) {
+                            0
+                        } else if st.and_then(|s| s["priority"].as_i64()) == Some(1) {
+                            2
+                        } else {
+                            1
+                        },
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let trackers = t["trackerStats"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|s| TrackerState {
+                    host: s["announce"]
+                        .as_str()
+                        .or_else(|| s["host"].as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    status: if s["announceState"].as_i64() == Some(3) {
+                        4
+                    } else if !s["hasAnnounced"].as_bool().unwrap_or(false) {
+                        2
+                    } else if s["lastAnnounceSucceeded"].as_bool().unwrap_or(false) {
+                        3
+                    } else {
+                        5
+                    },
+                    seeds: u32::try_from(s["seederCount"].as_i64().unwrap_or(0).max(0))
+                        .unwrap_or(0),
+                    leechers: u32::try_from(s["leecherCount"].as_i64().unwrap_or(0).max(0))
+                        .unwrap_or(0),
+                    message: if s["lastAnnounceSucceeded"].as_bool().unwrap_or(true) {
+                        String::new()
+                    } else {
+                        s["lastAnnounceResult"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned()
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    proto::pb::TorrentDetail {
+        files,
+        trackers,
+        piece_size: t["pieceSize"].as_u64().unwrap_or(0),
+        comment: t["comment"].as_str().unwrap_or_default().to_owned(),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_maps_files_priorities_and_trackers() {
+        let d = parse_detail(&json!({
+            "files": [{"name": "d/a.mkv", "length": 100, "bytesCompleted": 50}, {"name": "d/b", "length": 0, "bytesCompleted": 0}],
+            "fileStats": [{"wanted": true, "priority": 1}, {"wanted": false, "priority": 0}],
+            "trackerStats": [
+                {"announce": "https://t.example/announce/SECRET", "hasAnnounced": true, "lastAnnounceSucceeded": false, "lastAnnounceResult": "Tracker offline", "seederCount": -1, "leecherCount": 4, "announceState": 0},
+                {"announce": "udp://u.example:80", "hasAnnounced": false, "announceState": 3}
+            ],
+            "pieceSize": 16384, "comment": ""
+        }));
+        assert_eq!((d.files[0].priority, d.files[1].priority), (2, 0));
+        assert_eq!(d.files[0].progress, 0.5);
+        assert_eq!(
+            (
+                d.trackers[0].status,
+                d.trackers[0].seeds,
+                d.trackers[0].leechers
+            ),
+            (5, 0, 4)
+        );
+        assert_eq!(d.trackers[1].status, 4);
+        let c = crate::client::clean_detail(d);
+        assert_eq!(c.trackers[0].host, "t.example");
+        assert!(!format!("{c:?}").contains("SECRET"));
+    }
 
     #[test]
     fn status_mapping() {

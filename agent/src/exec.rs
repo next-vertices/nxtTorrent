@@ -106,6 +106,7 @@ impl Executor {
             Kind::FetchMetainfo(_)
             | Kind::ListDir(_)
             | Kind::CreateTorrent(_)
+            | Kind::TorrentDetail(_)
             | Kind::CancelJob(_) => return Err("commande traitée par le tunnel".to_owned()),
             Kind::LinkTree(l) => {
                 // Opérations de fichiers (potentiellement nombreuses) : hors du fil asynchrone.

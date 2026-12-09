@@ -159,6 +159,7 @@ pub fn router(state: Arc<AdminState>) -> Router {
             get(replication_get).post(replication_set),
         )
         .route("/api/nodes/{id}/browse", get(node_browse))
+        .route("/api/torrents/{ih}/detail", get(torrent_detail))
         .route("/api/torrent-jobs", get(jobs_list).post(jobs_start))
         .route("/api/torrent-jobs/{id}", get(jobs_get).delete(jobs_delete))
         .route("/api/torrent-jobs/{id}/file", get(jobs_file))
@@ -1031,6 +1032,57 @@ fn job_err(e: crate::torrentjobs::JobError) -> ApiError {
         E::Unknown => StatusCode::NOT_FOUND,
     };
     ApiError::new(status, e.to_string())
+}
+
+#[derive(Deserialize, Default)]
+struct DetailQuery {
+    node: String,
+}
+
+/// Fichiers, trackers et propriétés d'un torrent, lus à la demande dans le client d'un nœud qui le porte.
+async fn torrent_detail(
+    State(st): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Path(ih): Path<String>,
+    Query(q): Query<DetailQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    authed(&st, &headers)?;
+    let ih = proto::infohash::normalize_infohash(&ih)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "infohash invalide"))?;
+    if proto::parse_node_san(&format!("node-{}", q.node)).is_none()
+        || st.core.store.node_info(&q.node)?.is_none()
+    {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "nœud inconnu"));
+    }
+    if !st
+        .core
+        .telemetry(&q.node)
+        .torrents
+        .iter()
+        .any(|t| t.infohash == ih)
+    {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "ce nœud ne porte pas ce torrent",
+        ));
+    }
+    let d = st
+        .core
+        .torrent_detail_node(&q.node, &ih)
+        .await
+        .map_err(job_err)?;
+    Ok(Json(json!({
+        "files": d.files.iter().map(|f| json!({
+            "path": f.path, "size": f.size, "progress": f.progress, "priority": f.priority,
+        })).collect::<Vec<_>>(),
+        "files_truncated": d.files_truncated,
+        "trackers": d.trackers.iter().map(|t| json!({
+            "host": t.host, "status": t.status, "seeds": t.seeds, "leechers": t.leechers,
+            "message": t.message.chars().filter(|c| !c.is_control()).collect::<String>(),
+        })).collect::<Vec<_>>(),
+        "piece_size": d.piece_size,
+        "comment": d.comment.chars().filter(|c| !c.is_control()).collect::<String>(),
+    })))
 }
 
 #[derive(Deserialize, Default)]

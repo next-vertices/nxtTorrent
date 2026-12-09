@@ -176,6 +176,21 @@ fn validate(m: &A) -> Result<(), &'static str> {
             }
             Ok(())
         }
+        A::TorrentDetail(d) => {
+            if bad_id(&d.req_id)
+                || d.files.len() > 2000
+                || d.trackers.len() > 100
+                || d.error.len() > 300
+                || d.comment.len() > 600
+                || d.files.iter().any(|f| f.path.len() > 600)
+                || d.trackers
+                    .iter()
+                    .any(|t| t.host.len() > 255 || t.message.len() > 300)
+            {
+                return Err("torrent_detail invalide");
+            }
+            Ok(())
+        }
         A::CreateProgress(p) => {
             if bad_id(&p.job_id) {
                 return Err("create_progress invalide");
@@ -415,6 +430,7 @@ pub async fn run_session(
                     }),
                     A::Event(e) => handle_event(&core, &node_id, e, &tx).await,
                     A::DirListing(l) => core.on_dir_listing(&node_id, l),
+                    A::TorrentDetail(d) => core.on_torrent_detail(&node_id, d),
                     A::CreateProgress(p) => core.on_create_progress(&node_id, &p),
                     A::TorrentCreated(t) => core.on_torrent_created(&node_id, t).await,
                     A::Metainfo(m) => core.on_metainfo(&node_id, &m.infohash, &m.torrent_file).await,

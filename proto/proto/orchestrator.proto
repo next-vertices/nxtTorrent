@@ -132,8 +132,24 @@ message CreateTorrentCmd {
   string source = 6;            // étiquette « source » des trackers privés (vide = aucune)
 }
 message CancelJobCmd { string job_id = 1; }
+// Détail d'UN torrent à la demande de l'admin (fichiers, trackers) : trop lourd pour le heartbeat. Lecture seule.
+message TorrentDetailCmd { string req_id = 1; string infohash = 2; }
 message DirEntry { string name = 1; bool dir = 2; uint64 size = 3; bool link = 4; }
 message DirListing { string req_id = 1; repeated DirEntry entries = 2; bool truncated = 3; string error = 4; }
+// Fichier d'un torrent : chemin RELATIF au contenu, jamais absolu. priority : 0 ignoré, 1 normal, 2 haute.
+message FileInfo { string path = 1; uint64 size = 2; float progress = 3; uint32 priority = 4; }
+// Tracker : l'hôte seulement (jamais l'URL : celle d'un tracker privé contient le passkey).
+// status : 0 inconnu, 1 désactivé, 2 pas encore contacté, 3 fonctionne, 4 mise à jour, 5 erreur.
+message TrackerState { string host = 1; uint32 status = 2; uint32 seeds = 3; uint32 leechers = 4; string message = 5; }
+message TorrentDetail {
+  string req_id = 1;
+  repeated FileInfo files = 2;
+  bool files_truncated = 3;
+  repeated TrackerState trackers = 4;
+  uint64 piece_size = 5;
+  string comment = 6;
+  string error = 7;
+}
 message CreateProgress { string job_id = 1; uint64 done = 2; uint64 total = 3; }
 message TorrentCreated { string job_id = 1; bytes torrent_file = 2; string error = 3; }
 // Contenu du .torrent d'un torrent ajouté par magnet, remonté sur demande du master (≤ 4 Mio, revalidé par le master).
@@ -151,6 +167,7 @@ message AgentMsg { oneof m {
   CreateProgress create_progress = 9;
   TorrentCreated torrent_created = 10;
   UpdateStatus update_status = 11;
+  TorrentDetail torrent_detail = 12;
 }}
 
 // ---------- Master -> Agent ----------
@@ -171,6 +188,7 @@ message Command {
     ListDirCmd list_dir = 13;               // contenu d'un dossier du nœud (réponse : AgentMsg.dir_listing)
     CreateTorrentCmd create_torrent = 12;   // crée un .torrent depuis des fichiers du nœud (réponse : progress puis torrent_created)
     CancelJobCmd cancel_job = 14;           // annule une création en cours
+    TorrentDetailCmd torrent_detail = 15;   // fichiers et trackers d'un torrent (réponse : AgentMsg.torrent_detail)
     LinkTreeCmd link_tree = 11;             // liens physiques vers des fichiers déjà présents (cross-seed)
     TorrentLimitsCmd torrent_limits = 10;   // plafond de débit d'UN torrent (copie entre nœuds)
     TargetCmd fetch_metainfo = 9;   // demande le .torrent d'un torrent (réponse : AgentMsg.metainfo)

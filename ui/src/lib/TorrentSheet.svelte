@@ -1,6 +1,7 @@
 <script>
   import { tr } from './i18n.js';
   import { bytes, rate, pct, num, ratioTxt, dateOnly, STATUS, diagnose } from './format.js';
+  import { api, qs, ApiError } from './api.js';
   import { copyText } from './clipboard.js';
   import { toast } from './toast.svelte.js';
   import Sheet from './ui/Sheet.svelte';
@@ -29,6 +30,31 @@
       toast.error(tr('Copie impossible dans ce navigateur.'));
     }
   }
+  // Fichiers et trackers : lus à la demande dans le client du nœud choisi (trop lourds pour le flux en direct).
+  let detail = $state(null);
+  let detailBusy = $state(false);
+  let detailError = $state('');
+  let detailNode = $state('');
+  const carriers = $derived((t?.nodes ?? []).filter((n) => n.node_online && n.status !== 'waiting'));
+  const TRACKER_STATE = [tr('Inconnu'), tr('Désactivé'), tr('Pas encore contacté'), tr('Fonctionne'), tr('Mise à jour'), tr('Erreur')];
+  const TRACKER_TONE = ['neutral', 'neutral', 'neutral', 'ok', 'info', 'bad'];
+
+  async function loadDetail(node) {
+    const id = node || detailNode || carriers[0]?.node_id;
+    if (!id) return;
+    detailNode = id;
+    detailBusy = true;
+    detailError = '';
+    try {
+      detail = await api('GET', `/torrents/${t.infohash}/detail${qs({ node: id })}`);
+    } catch (e) {
+      detail = null;
+      detailError = e instanceof ApiError ? e.message : tr('Échec');
+    } finally {
+      detailBusy = false;
+    }
+  }
+  const PRIO = [tr('Ignoré'), '', tr('Priorité haute')];
   const ROLE = { primary: 'Principal', replica: 'Copie' };
   const REPL = {
     swarm: tr('copie entre nœuds par BitTorrent'),
@@ -142,6 +168,54 @@
       <p class="callout"><Icon name="info" size={15} /><span>{tr("Ce torrent a été ajouté directement dans le client du nœud. Dès que vous le pilotez ici (pause, labels, suppression…), nxtTorrent le prend en charge, sans rien télécharger de nouveau ni déplacer.")}</span></p>
     {/if}
 
+    <details class="tech" ontoggle={(e) => { if (e.currentTarget.open && !detail && !detailBusy) loadDetail(); }}>
+      <summary>{tr('Fichiers et trackers')}</summary>
+      {#if !carriers.length}
+        <p class="xs faint">{tr('Aucun nœud connecté ne porte ce torrent : rien à lire pour le moment.')}</p>
+      {:else}
+        {#if carriers.length > 1}
+          <div class="row wrap">
+            {#each carriers as n (n.node_id)}
+              <Button variant={detailNode === n.node_id ? 'primary' : 'outline'} size="sm" onclick={() => loadDetail(n.node_id)}>{n.node}</Button>
+            {/each}
+          </div>
+        {/if}
+        {#if detailBusy}
+          <p class="xs faint">{tr('Chargement…')}</p>
+        {:else if detailError}
+          <p class="callout bad" role="alert"><Icon name="alert" size={15} /><span>{detailError}</span></p>
+        {:else if detail}
+          {#if detail.piece_size || detail.comment}
+            <p class="xs faint">{#if detail.piece_size}{tr('Taille des pièces : {size}', { size: bytes(detail.piece_size) })}{/if}{#if detail.piece_size && detail.comment} · {/if}{detail.comment}</p>
+          {/if}
+          {#if detail.trackers.length}
+            <h3>{tr('Trackers')}</h3>
+            <ul class="dlist">
+              {#each detail.trackers as k, i (i)}
+                <li>
+                  <span class="truncate mono">{k.host || '—'}</span>
+                  <Badge tone={TRACKER_TONE[k.status] ?? 'neutral'} dot>{TRACKER_STATE[k.status] ?? TRACKER_STATE[0]}</Badge>
+                  {#if k.seeds || k.leechers}<span class="xs faint tnum">{tr('{s} sources · {l} téléchargeurs', { s: num(k.seeds), l: num(k.leechers) })}</span>{/if}
+                  {#if k.message}<span class="xs faint trunc">{k.message}</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <h3>{tr('Fichiers ({n})', { n: detail.files.length })}</h3>
+          <ul class="dlist files">
+            {#each detail.files as f, i (i)}
+              <li>
+                <span class="truncate mono" title={f.path}>{f.path}</span>
+                <span class="xs faint tnum">{bytes(f.size)} · {pct(f.progress)}</span>
+                {#if PRIO[f.priority]}<Badge tone={f.priority === 0 ? 'neutral' : 'info'}>{PRIO[f.priority]}</Badge>{/if}
+              </li>
+            {/each}
+          </ul>
+          {#if detail.files_truncated}<p class="xs faint">{tr('Liste tronquée aux 2000 premiers fichiers.')}</p>{/if}
+        {/if}
+      {/if}
+    </details>
+
     <details class="tech">
       <summary>{tr('Détails techniques')}</summary>
       <div class="row between"><code class="mono ih">{t.infohash}</code><Button variant="ghost" size="icon" icon="copy" label={tr("Copier l'infohash")} onclick={() => copy(t.infohash)} /></div>
@@ -164,6 +238,10 @@
 {/if}
 
 <style>
+  .dlist { list-style: none; margin: 0.4rem 0 0.8rem; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+  .dlist li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.6rem; align-items: center; font-size: 0.75rem; }
+  .dlist .trunc { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .dlist.files { max-height: 18rem; overflow: auto; }
   .path { display: flex; align-items: center; gap: 0.3rem; min-width: 0; color: var(--text-2); }
   .path .mono { overflow-wrap: anywhere; }
   dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem 1rem; padding: 1rem 0; border-block: 1px solid var(--border); }

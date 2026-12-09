@@ -369,6 +369,22 @@ async fn trackers(
     .into_response()
 }
 
+async fn files(State(s): S, h: HeaderMap) -> Response {
+    let st = lock(&s);
+    guard!(st, h);
+    Json(serde_json::json!([
+        {"index": 0, "name": "Film/video.mkv", "size": 300000, "progress": 0.5, "priority": 1},
+        {"index": 1, "name": "Film/Subs/fr.srt", "size": 11, "progress": 1.0, "priority": 0}
+    ]))
+    .into_response()
+}
+
+async fn properties(State(s): S, h: HeaderMap) -> Response {
+    let st = lock(&s);
+    guard!(st, h);
+    Json(serde_json::json!({"piece_size": 262144, "comment": "mock"})).into_response()
+}
+
 async fn transfer_info(State(s): S, h: HeaderMap) -> Response {
     let st = lock(&s);
     guard!(st, h);
@@ -417,6 +433,8 @@ impl MockQbit {
             .route("/api/v2/app/version", get(version))
             .route("/api/v2/transfer/info", get(transfer_info))
             .route("/api/v2/torrents/trackers", get(trackers))
+            .route("/api/v2/torrents/files", get(files))
+            .route("/api/v2/torrents/properties", get(properties))
             .route("/api/v2/app/preferences", get(preferences))
             .with_state(st.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

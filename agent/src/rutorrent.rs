@@ -261,6 +261,44 @@ impl TorrentClient for RutorrentClient {
         .map(|_| ())
     }
 
+    async fn detail(&self, h: &str) -> Result<proto::pb::TorrentDetail, ClientError> {
+        let hash = h.to_ascii_uppercase();
+        let files = self
+            .call(
+                "f.multicall",
+                &[
+                    s(&hash),
+                    s(""),
+                    s("f.path="),
+                    s("f.size_bytes="),
+                    s("f.completed_chunks="),
+                    s("f.size_chunks="),
+                    s("f.priority="),
+                ],
+            )
+            .await?;
+        let trackers = self
+            .call(
+                "t.multicall",
+                &[
+                    s(&hash),
+                    s(""),
+                    s("t.url="),
+                    s("t.is_enabled="),
+                    s("t.scrape_complete="),
+                    s("t.scrape_incomplete="),
+                ],
+            )
+            .await?;
+        let piece = self
+            .call("d.chunk_size", &[s(&hash)])
+            .await
+            .ok()
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        Ok(parse_detail(&files, &trackers, piece))
+    }
+
     async fn pause(&self, h: &str) -> Result<(), ClientError> {
         self.on_hash("d.stop", h).await
     }
@@ -329,9 +367,107 @@ impl TorrentClient for RutorrentClient {
     }
 }
 
+/// Détail d'un torrent depuis `f.multicall` / `t.multicall`. rTorrent ne donne pas l'état d'annonce par tracker
+/// ici : actif ou désactivé seulement.
+pub fn parse_detail(files: &Value, trackers: &Value, piece_size: i64) -> proto::pb::TorrentDetail {
+    use proto::pb::{FileInfo, TrackerState};
+    let int = |r: &[Value], i: usize| r.get(i).and_then(Value::as_i64).unwrap_or(0);
+    let files = files
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|row| {
+                    let r = row.as_array()?;
+                    let chunks = int(r, 3);
+                    Some(FileInfo {
+                        path: r
+                            .first()
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        size: u64::try_from(int(r, 1)).unwrap_or(0),
+                        progress: if chunks <= 0 {
+                            1.0
+                        } else {
+                            (int(r, 2) as f64 / chunks as f64).min(1.0) as f32
+                        },
+                        // rTorrent : 0 ignoré, 1 normal, 2 haute.
+                        priority: u32::try_from(int(r, 4).clamp(0, 2)).unwrap_or(1),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let trackers = trackers
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|row| {
+                    let r = row.as_array()?;
+                    Some(TrackerState {
+                        host: r
+                            .first()
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        status: if int(r, 1) == 0 { 1 } else { 0 },
+                        seeds: u32::try_from(int(r, 2).max(0)).unwrap_or(0),
+                        leechers: u32::try_from(int(r, 3).max(0)).unwrap_or(0),
+                        message: String::new(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    proto::pb::TorrentDetail {
+        files,
+        trackers,
+        piece_size: u64::try_from(piece_size).unwrap_or(0),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_maps_files_and_trackers() {
+        let row = |p: &str, size: i64, done: i64, chunks: i64, prio: i64| {
+            Value::Array(vec![
+                s(p),
+                Value::Int(size),
+                Value::Int(done),
+                Value::Int(chunks),
+                Value::Int(prio),
+            ])
+        };
+        let d = parse_detail(
+            &Value::Array(vec![row("a/b.mkv", 100, 5, 10, 2), row("c", 0, 0, 0, 0)]),
+            &Value::Array(vec![Value::Array(vec![
+                s("https://t.example/announce/SECRET"),
+                Value::Int(1),
+                Value::Int(7),
+                Value::Int(2),
+            ])]),
+            65536,
+        );
+        assert_eq!(
+            (
+                d.files[0].progress,
+                d.files[0].priority,
+                d.files[1].progress
+            ),
+            (0.5, 2, 1.0)
+        );
+        assert_eq!(
+            (d.trackers[0].seeds, d.trackers[0].leechers, d.piece_size),
+            (7, 2, 65536)
+        );
+        let c = crate::client::clean_detail(d);
+        assert_eq!(c.trackers[0].host, "t.example");
+        assert!(!format!("{c:?}").contains("SECRET"));
+    }
 
     #[test]
     fn state_mapping() {

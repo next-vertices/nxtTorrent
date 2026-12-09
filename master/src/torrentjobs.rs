@@ -10,7 +10,7 @@ use crate::store::{Role, TorrentDef};
 use crate::Core;
 use proto::pb::{
     command::Kind, master_msg::M as MasterM, CancelJobCmd, Command, CreateTorrentCmd, DirListing,
-    ListDirCmd,
+    ListDirCmd, TorrentDetail, TorrentDetailCmd,
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -108,6 +108,8 @@ pub struct Jobs {
     jobs: Mutex<HashMap<String, Job>>,
     /// req_id -> (nœud interrogé, canal de la réponse).
     browse: Mutex<HashMap<String, (String, tokio::sync::oneshot::Sender<DirListing>)>>,
+    /// req_id -> (nœud interrogé, canal de la réponse) pour le détail d'un torrent.
+    details: Mutex<HashMap<String, (String, tokio::sync::oneshot::Sender<TorrentDetail>)>>,
 }
 
 fn now() -> i64 {
@@ -300,6 +302,69 @@ impl Core {
             Ok(l) if l.error.is_empty() => Ok(l),
             Ok(l) => Err(JobError::Invalid(l.error)),
             Err(_) => Err(JobError::Timeout),
+        }
+    }
+
+    /// Fichiers et trackers d'un torrent, lus dans le client du nœud (15 s au plus). Lecture seule.
+    pub async fn torrent_detail_node(
+        &self,
+        node_id: &str,
+        infohash: &str,
+    ) -> Result<TorrentDetail, JobError> {
+        let req_id = uuid::Uuid::new_v4().simple().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.torrent_jobs
+            .details
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(req_id.clone(), (node_id.to_owned(), tx));
+        let sent = self
+            .sessions
+            .send(
+                node_id,
+                MasterM::Cmd(Command {
+                    cmd_id: format!("td-{}", &req_id[..8]),
+                    kind: Some(Kind::TorrentDetail(TorrentDetailCmd {
+                        req_id: req_id.clone(),
+                        infohash: infohash.to_owned(),
+                    })),
+                }),
+            )
+            .await;
+        let result = if sent {
+            tokio::time::timeout(BROWSE_TIMEOUT, rx)
+                .await
+                .map_err(|_| JobError::Timeout)
+        } else {
+            Err(JobError::Offline)
+        };
+        self.torrent_jobs
+            .details
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&req_id);
+        match result? {
+            Ok(d) if d.error.is_empty() => Ok(d),
+            Ok(d) => Err(JobError::Invalid(d.error)),
+            Err(_) => Err(JobError::Timeout),
+        }
+    }
+
+    /// Réponse d'un nœud à une demande de détail : seul le nœud interrogé peut y répondre.
+    pub fn on_torrent_detail(&self, node_id: &str, d: TorrentDetail) {
+        let waiter = {
+            let mut m = self
+                .torrent_jobs
+                .details
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match m.get(&d.req_id) {
+                Some((n, _)) if n == node_id => m.remove(&d.req_id),
+                _ => None,
+            }
+        };
+        if let Some((_, tx)) = waiter {
+            let _ = tx.send(d);
         }
     }
 

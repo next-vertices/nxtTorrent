@@ -430,6 +430,40 @@ async fn session(
                     {
                         handle_job_command(&c, &cfg.root, &shared.jobs, &tx);
                     }
+                    Some(M_::Cmd(c)) if matches!(c.kind, Some(Kind::TorrentDetail(_))) => {
+                        if let (Some(Kind::TorrentDetail(d)), Some(cl)) = (&c.kind, client.clone()) {
+                            let (tx, d) = (tx.clone(), d.clone());
+                            tokio::spawn(async move {
+                                let mut reply = match proto::infohash::normalize_infohash(&d.infohash) {
+                                    None => proto::pb::TorrentDetail {
+                                        error: "infohash invalide".into(),
+                                        ..Default::default()
+                                    },
+                                    Some(ih) => match cl.detail(&ih).await {
+                                        Ok(r) => crate::client::clean_detail(r),
+                                        Err(e) => proto::pb::TorrentDetail {
+                                            error: crate::client::clean_message(&e.to_string())
+                                                .chars()
+                                                .take(200)
+                                                .collect(),
+                                            ..Default::default()
+                                        },
+                                    },
+                                };
+                                reply.req_id = d.req_id;
+                                let _ = send_msg(&tx, A::TorrentDetail(reply));
+                            });
+                        } else if let Some(Kind::TorrentDetail(d)) = &c.kind {
+                            let _ = send_msg(
+                                &tx,
+                                A::TorrentDetail(proto::pb::TorrentDetail {
+                                    req_id: d.req_id.clone(),
+                                    error: "aucun client torrent configuré".into(),
+                                    ..Default::default()
+                                }),
+                            );
+                        }
+                    }
                     Some(M_::Cmd(c)) => {
                         let ack = if let Some(Kind::FetchMetainfo(t)) = &c.kind {
                             fetch_metainfo(exec.as_ref(), &c.cmd_id, &t.infohash, &tx).await
