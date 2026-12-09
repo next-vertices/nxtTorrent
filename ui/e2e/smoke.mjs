@@ -390,9 +390,10 @@ async function main() {
     ok('statut mis à jour en direct, nœud assigné : « Seedbox 1 »');
     await page.locator('tbody tr:first-child button[aria-label="Actions"]').click();
     await click('Labels et réplication');
-    await page.waitForSelector('dialog[open] input[aria-label="Ajouter un label"]');
-    await page.type('dialog[open] input[aria-label="Ajouter un label"]', 'ssd');
-    await page.keyboard.press('Enter');
+    // Sélecteur : on coche un label réellement porté par un nœud (plus de saisie libre).
+    await page.waitForSelector('dialog[open] .picker .opt');
+    await page.locator('dialog[open] .picker .opt::-p-text(ssd)').click();
+    await page.waitForSelector('dialog[open] .picker .opt[aria-pressed="true"]');
     await shot('08b-torrent-labels');
     await page.locator('dialog[open] button[type=submit]').click();
     await page.waitForSelector('::-p-text(Placement enregistré)');
