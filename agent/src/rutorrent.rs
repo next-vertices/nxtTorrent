@@ -218,6 +218,8 @@ impl TorrentClient for RutorrentClient {
                     uploaded: u64::try_from(int(13)).unwrap_or(0),
                     downloaded: u64::try_from(int(14)).unwrap_or(0),
                     added_on: 0,
+                    save_path: dir.clone(),
+                    completed_on: 0,
                 })
             })
             .collect())

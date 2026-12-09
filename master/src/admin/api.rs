@@ -2575,7 +2575,7 @@ async fn add_torrent_file(
 
 #[derive(Deserialize)]
 struct BulkReq {
-    /// `pause` | `resume` | `remove` | `placement`
+    /// `pause` | `resume` | `remove` | `placement` | `recheck` | `adopt`
     action: String,
     infohashes: Vec<String>,
     #[serde(default)]
@@ -2603,11 +2603,11 @@ async fn bulk_torrents(
     }
     if !matches!(
         r.action.as_str(),
-        "pause" | "resume" | "remove" | "placement" | "recheck"
+        "pause" | "resume" | "remove" | "placement" | "recheck" | "adopt"
     ) {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
-            "action inconnue (pause, resume, remove, recheck ou placement)",
+            "action inconnue (pause, resume, remove, recheck, placement ou adopt)",
         ));
     }
     let who = actor(&user);
@@ -2617,6 +2617,7 @@ async fn bulk_torrents(
             "pause" => st.core.group_set_paused_as(&who, ih, true).await,
             "resume" => st.core.group_set_paused_as(&who, ih, false).await,
             "recheck" => st.core.group_recheck_as(&who, ih).await.map(|_| ()),
+            "adopt" => st.core.adopt_torrent_as(&who, ih).await,
             "placement" => {
                 st.core
                     .set_torrent_placement_as(

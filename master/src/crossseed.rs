@@ -932,6 +932,7 @@ impl Core {
         ih: &str,
         paused: bool,
     ) -> Result<(), ManageError> {
+        self.ensure_managed_as(actor, ih).await?;
         for m in self.xseed_members(ih) {
             let _ = self.set_torrent_paused_as(actor, &m, paused).await;
         }
@@ -943,6 +944,7 @@ impl Core {
         actor: &str,
         ih: &str,
     ) -> Result<usize, ManageError> {
+        self.ensure_managed_as(actor, ih).await?;
         for m in self.xseed_members(ih) {
             let _ = self.recheck_torrent_as(actor, &m).await;
         }
@@ -957,6 +959,7 @@ impl Core {
         ih: &str,
         delete_files: bool,
     ) -> Result<(), ManageError> {
+        self.ensure_managed_as(actor, ih).await?;
         // Un torrent sur des LIENS PHYSIQUES part toujours avec ses liens (les fichiers d'origine restent tant que
         // l'original existe). Un torrent posé directement sur les fichiers de l'original suit le choix de l'utilisateur.
         let linked = self.store.xseed_linked_set().unwrap_or_default();

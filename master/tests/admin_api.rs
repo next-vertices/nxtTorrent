@@ -1204,6 +1204,114 @@ async fn node_labels_are_admin_controlled_validated_and_audited() {
 }
 
 #[tokio::test]
+async fn a_torrent_added_outside_nxttorrent_can_be_adopted_and_then_controlled() {
+    use proto::pb::TorrentInfo;
+    let s = start(AdminSettings::default()).await;
+    let mut c = setup_and_login(&s).await;
+    let code = c.post("/api/pairing-codes", json!({})).await.body["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dir = tempfile::tempdir().unwrap();
+    let node_id = pair(PairOptions {
+        addr: s.agent_addr.clone(),
+        code,
+        data_dir: dir.path().to_owned(),
+        hostname: "h".into(),
+        labels: vec![],
+        force: false,
+    })
+    .await
+    .unwrap()
+    .node_id;
+    let ih = "e".repeat(40);
+    s.core.record(&node_id, |tel| {
+        tel.torrents = vec![TorrentInfo {
+            infohash: ih.clone(),
+            name: "film".into(),
+            status: proto::pb::TorrentStatus::Paused as i32,
+            progress: 1.0,
+            size_bytes: 1000,
+            save_subdir: "movies".into(),
+            ..TorrentInfo::default()
+        }];
+    });
+    let row = c.get("/api/torrents").await.body["items"][0].clone();
+    assert_eq!(row["managed"], false);
+
+    // Adoption : enregistré tel quel (dossier, pause), sur son nœud, sans rien à télécharger.
+    let r = c
+        .post(
+            "/api/torrents/bulk",
+            json!({ "action": "adopt", "infohashes": [ih] }),
+        )
+        .await;
+    assert_eq!(r.body["done"], 1, "{}", r.body);
+    let row = c.get("/api/torrents").await.body["items"][0].clone();
+    assert_eq!(row["managed"], true);
+    assert_eq!(row["save_subdir"], "movies");
+    assert_eq!(row["paused"], true);
+    assert_eq!(row["nodes"][0]["role"], "primary");
+    // Déjà géré : on ne l'adopte pas deux fois.
+    let r = c
+        .post(
+            "/api/torrents/bulk",
+            json!({ "action": "adopt", "infohashes": [ih] }),
+        )
+        .await;
+    assert_eq!(r.body["failed"], 1);
+    // Inconnu de tous les nœuds : refusé.
+    let r = c
+        .post(
+            "/api/torrents/bulk",
+            json!({ "action": "adopt", "infohashes": ["f".repeat(40)] }),
+        )
+        .await;
+    assert_eq!(r.body["failed"], 1);
+
+    // Les contrôles adoptent d'office : labels sur un autre torrent non géré.
+    let ih2 = "d".repeat(40);
+    s.core.record(&node_id, |tel| {
+        tel.torrents.push(TorrentInfo {
+            infohash: ih2.clone(),
+            name: "serie".into(),
+            status: proto::pb::TorrentStatus::Downloading as i32,
+            progress: 0.4,
+            ..TorrentInfo::default()
+        });
+    });
+    let r = c
+        .post(
+            "/api/torrents/bulk",
+            json!({ "action": "placement", "infohashes": [ih2], "requires": ["ssd"] }),
+        )
+        .await;
+    assert_eq!(r.body["done"], 1, "{}", r.body);
+    let items = c.get("/api/torrents?sort=name").await.body["items"].clone();
+    let t = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["infohash"] == ih2.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (t["managed"].clone(), t["requires"].clone()),
+        (json!(true), json!(["ssd"]))
+    );
+    let actions: Vec<String> = c.get("/api/audit?limit=50").await.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap_or("").to_owned())
+        .collect();
+    assert!(
+        actions.iter().any(|a| a == "torrent_adopted"),
+        "{actions:?}"
+    );
+}
+
+#[tokio::test]
 async fn trackers_peers_location_and_node_comparison() {
     use proto::pb::TorrentInfo;
     let s = start(AdminSettings::default()).await;

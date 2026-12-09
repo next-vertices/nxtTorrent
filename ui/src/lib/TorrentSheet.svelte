@@ -9,7 +9,7 @@
   import Progress from './ui/Progress.svelte';
   import Icon from './ui/Icon.svelte';
 
-  let { hash, items, onclose, onpause, onresume, onremove, onplacement, onrecheck } = $props();
+  let { hash, items, onclose, onpause, onresume, onremove, onplacement, onrecheck, onadopt } = $props();
 
   // La ligne vient de la page affichée et se met à jour en direct ; on garde le dernier état connu si elle disparaît
   // (filtre modifié, torrent supprimé) pour ne pas vider le panneau sous les yeux de l'utilisateur.
@@ -88,7 +88,7 @@
       <div class="wide"><dt>{tr('Tracker')}</dt><dd class="mono">{t.tracker || 'inconnu'}</dd></div>
       <div><dt>{tr('Dossier')}</dt><dd class="mono">{t.save_subdir || '/'}</dd></div>
       <div><dt>{tr('Réplication')}</dt><dd>{t.replicate_group ? `vers « ${t.replicate_group} »` : 'aucune'}{#if REPL[t.replication]}<span class="xs faint"> · {REPL[t.replication]}</span>{/if}</dd></div>
-      <div class="wide"><dt>{tr('Labels requis')}{#if t.managed}<button type="button" class="edit" onclick={() => onplacement(t)}><Icon name="edit" size={11} stroke={2.5} /> {tr('Modifier')}</button>{/if}</dt><dd class="row wrap">{#each t.requires as l (l)}<Badge mono>{l}</Badge>{:else}<span class="faint">{tr("aucun : n'importe quel nœud convient")}</span>{/each}</dd></div>
+      <div class="wide"><dt>{tr('Labels requis')}<button type="button" class="edit" onclick={() => onplacement(t)}><Icon name="edit" size={11} stroke={2.5} /> {tr('Modifier')}</button></dt><dd class="row wrap">{#each t.requires as l (l)}<Badge mono>{l}</Badge>{:else}<span class="faint">{tr("aucun : n'importe quel nœud convient")}</span>{/each}</dd></div>
     </dl>
 
     <section class="stack">
@@ -108,6 +108,8 @@
             <span class="xs tnum nstats"><span class="d">↓ {rate(n.dl_rate)}</span> <span class="u">↑ {rate(n.ul_rate)}</span> {tr('· envoyé {sent}', { sent: n.uploaded ? bytes(n.uploaded) : '—' })}{n.downloaded ? ` ${tr('· reçu {recv}', { recv: bytes(n.downloaded) })}` : ''} {tr('· ratio {ratio}', { ratio: ratioTxt(n.ratio) })}</span>
           {/if}
           {#if n.peers_connected}<span class="xs faint">{tr('{n} pair connecté|{n} pairs connectés', { n: n.peers_connected })}{n.peers_active ? `, ${tr('{n} actifs', { n: num(n.peers_active) })}` : ''}</span>{/if}
+          {#if n.save_path}<span class="xs path" title={n.save_path}><Icon name="folder" size={12} /> <span class="mono">{n.save_path}</span><Button variant="ghost" size="icon" icon="copy" label={tr('Copier le chemin')} onclick={() => copy(n.save_path)} /></span>{/if}
+          {#if n.completed_on}<span class="xs faint">{tr('Terminé le {date}', { date: dateOnly(n.completed_on) })}</span>{/if}
           {#if n.message}<p class="msg xs"><Icon name={n.status === 'error' ? 'alert' : 'info'} size={12} /> {n.message}</p>{/if}
           {#if !n.node_online}<span class="xs faint">{tr('Nœud hors ligne : dernier état connu.')}</span>{/if}
           {#if n.phase && n.phase !== 'Active'}<span class="xs faint">{tr('Réplication : {phase}', { phase: PHASE[n.phase] ?? n.phase })}</span>{/if}
@@ -137,7 +139,7 @@
     {/if}
 
     {#if !t.managed}
-      <p class="callout"><Icon name="info" size={15} /><span>{tr('Ce torrent était déjà présent dans le client du nœud. nxtTorrent ne le modifie jamais : pour le piloter ici, supprimez-le du client puis ajoutez-le à nouveau depuis cette interface.')}</span></p>
+      <p class="callout"><Icon name="info" size={15} /><span>{tr("Ce torrent a été ajouté directement dans le client du nœud. Dès que vous le pilotez ici (pause, labels, suppression…), nxtTorrent le prend en charge, sans rien télécharger de nouveau ni déplacer.")}</span></p>
     {/if}
 
     <details class="tech">
@@ -146,23 +148,24 @@
     </details>
 
     {#snippet footer()}
-      {#if t.managed}
-        {#if t.paused}
-          <Button variant="outline" icon="play" onclick={() => onresume(t.infohash)}>{tr('Reprendre')}</Button>
-        {:else}
-          <Button variant="outline" icon="pause" onclick={() => onpause(t.infohash)}>{tr('Mettre en pause')}</Button>
-        {/if}
-        <Button variant="outline" icon="refresh" onclick={() => onrecheck(t.infohash)}>{tr('Revérifier')}</Button>
-        <span class="grow"></span>
-        <Button variant="danger" icon="trash" onclick={() => onremove(t)}>{tr('Supprimer')}</Button>
-      {:else}
-        <span class="xs faint">{tr('Aucune action possible sur un torrent non géré.')}</span>
+      {#if !t.managed}
+        <Button variant="outline" icon="check" onclick={() => onadopt(t.infohash)}>{tr('Prendre en charge')}</Button>
       {/if}
+      {#if t.paused}
+        <Button variant="outline" icon="play" onclick={() => onresume(t.infohash)}>{tr('Reprendre')}</Button>
+      {:else}
+        <Button variant="outline" icon="pause" onclick={() => onpause(t.infohash)}>{tr('Mettre en pause')}</Button>
+      {/if}
+      <Button variant="outline" icon="refresh" onclick={() => onrecheck(t.infohash)}>{tr('Revérifier')}</Button>
+      <span class="grow"></span>
+      <Button variant="danger" icon="trash" onclick={() => onremove(t)}>{tr('Supprimer')}</Button>
     {/snippet}
   </Sheet>
 {/if}
 
 <style>
+  .path { display: flex; align-items: center; gap: 0.3rem; min-width: 0; color: var(--text-2); }
+  .path .mono { overflow-wrap: anywhere; }
   dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem 1rem; padding: 1rem 0; border-block: 1px solid var(--border); }
   .wide { grid-column: 1 / -1; }
   dt { font-size: 0.6875rem; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.2rem; }

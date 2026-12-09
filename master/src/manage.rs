@@ -164,6 +164,118 @@ impl Core {
         Ok(ih)
     }
 
+    /// Prend en charge un torrent déjà présent dans le client d'un ou plusieurs nœuds mais ajouté hors nxtTorrent :
+    /// le master l'enregistre tel qu'il est (dossier, pause, terminé) SANS rien télécharger ni déplacer. Le nœud qui
+    /// en a le plus devient « primaire », les autres des copies. Ensuite tous les contrôles s'appliquent.
+    pub async fn adopt_torrent_as(
+        self: &Arc<Self>,
+        actor: &str,
+        ih: &str,
+    ) -> Result<(), ManageError> {
+        let ih = normalize_infohash(ih)
+            .ok_or_else(|| ManageError::Invalid("infohash invalide".into()))?;
+        let _g = self.reconcile_lock.lock().await;
+        if let Some(old) = self.store.get_torrent(&ih)? {
+            if !old.deleted {
+                return Err(ManageError::Conflict("ce torrent est déjà géré".into()));
+            }
+        }
+        let usable: HashSet<String> = self
+            .store
+            .list_nodes()?
+            .into_iter()
+            .filter(|n| NodeState::parse(&n.state).is_some_and(|s| s != NodeState::Revoked))
+            .map(|n| n.id)
+            .collect();
+        let mut seen: Vec<(String, proto::pb::TorrentInfo)> = Vec::new();
+        self.each_telemetry(|node_id, tel| {
+            if usable.contains(node_id) {
+                if let Some(o) = tel.torrents.iter().find(|o| o.infohash == ih) {
+                    seen.push((node_id.to_owned(), o.clone()));
+                }
+            }
+        });
+        // Le plus avancé d'abord ; égalité : plus petit id (résultat déterministe).
+        seen.sort_by(|a, b| {
+            b.1.progress
+                .partial_cmp(&a.1.progress)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let Some((_, best)) = seen.first().cloned() else {
+            return Err(ManageError::Invalid(
+                "torrent inconnu : il n'est présent sur aucun nœud".into(),
+            ));
+        };
+        let paused = best.status == proto::pb::TorrentStatus::Paused as i32;
+        let done = best.progress >= 0.9999;
+        let def = TorrentDef {
+            infohash: ih.clone(),
+            magnet: format!("magnet:?xt=urn:btih:{ih}"),
+            save_subdir: best.save_subdir.clone(),
+            requires: Vec::new(),
+            replicate_group: None,
+            size_hint: best.size_bytes,
+            paused,
+            completed: done,
+            deleted: false,
+            name: best.name.chars().take(200).collect(),
+            has_file: false,
+        };
+        let revived = !self.store.insert_torrent(&def, None)?;
+        if revived {
+            // Supprimé auparavant : on repart de l'état observé, sans anciens labels.
+            self.store.set_torrent_placement(&ih, &[], None)?;
+            self.store
+                .set_torrent_flag(&ih, TorrentFlag::Deleted, false)?;
+        }
+        self.store
+            .set_torrent_flag(&ih, TorrentFlag::Paused, paused)?;
+        self.store
+            .set_torrent_flag(&ih, TorrentFlag::Completed, done)?;
+        let mut touched = Vec::new();
+        for (i, (node, _)) in seen.iter().enumerate() {
+            // Jamais de ligne en double (un ancien « tombstone » du même nœud bloquerait l'insertion).
+            if self
+                .store
+                .assignments_for_torrent(&ih)?
+                .iter()
+                .any(|a| &a.node_id == node)
+            {
+                continue;
+            }
+            let role = if i == 0 { Role::Primary } else { Role::Replica };
+            self.store
+                .insert_assignment(&ih, node, role, Phase::Active.as_str())?;
+            self.store.bump_rev(node)?;
+            touched.push(node.clone());
+        }
+        self.store.audit(
+            actor,
+            "torrent_adopted",
+            &format!("{ih} {}", touched.join(",")),
+        );
+        for n in touched {
+            self.reconcile_locked(&n).await;
+        }
+        Ok(())
+    }
+
+    /// Les contrôles marchent aussi sur un torrent ajouté hors nxtTorrent : il est d'abord adopté.
+    pub async fn ensure_managed_as(
+        self: &Arc<Self>,
+        actor: &str,
+        ih: &str,
+    ) -> Result<(), ManageError> {
+        let Some(ih) = normalize_infohash(ih) else {
+            return Err(ManageError::Invalid("infohash invalide".into()));
+        };
+        if matches!(self.store.get_torrent(&ih)?, Some(t) if !t.deleted) {
+            return Ok(());
+        }
+        self.adopt_torrent_as(actor, &ih).await
+    }
+
     pub async fn remove_torrent(
         self: &Arc<Self>,
         ih: &str,
@@ -252,6 +364,7 @@ impl Core {
                 "groupe de réplication invalide".into(),
             ));
         }
+        self.ensure_managed_as(actor, &ih).await?;
         {
             let _g = self.reconcile_lock.lock().await;
             let old = self

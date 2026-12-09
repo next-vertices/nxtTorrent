@@ -87,6 +87,9 @@ pub struct RowNode {
     pub downloaded: u64,
     /// Ratio de ce nœud (voir `traffic::ratio`) ; `None` si sans objet.
     pub ratio: Option<f64>,
+    /// Dossier de téléchargement vu par le client de ce nœud (informatif) et date de fin (secondes Unix, 0 = inconnue).
+    pub save_path: String,
+    pub completed_on: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -269,6 +272,8 @@ impl Core {
                         uploaded: 0,
                         downloaded: 0,
                         ratio: None,
+                        save_path: String::new(),
+                        completed_on: 0,
                     });
                 }
             }
@@ -362,9 +367,19 @@ impl Core {
                         uploaded: 0,
                         downloaded: 0,
                         ratio: None,
+                        save_path: String::new(),
+                        completed_on: 0,
                     });
                 }
                 if let Some(n) = row.nodes.iter_mut().find(|n| n.node_id == node_id) {
+                    // Texte venu d'un nœud : jamais de contrôle, longueur bornée.
+                    n.save_path = o
+                        .save_path
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(1024)
+                        .collect();
+                    n.completed_on = o.completed_on;
                     n.status = st;
                     n.progress = o.progress;
                     n.peers_connected = o.peers_connected;
@@ -762,6 +777,8 @@ mod tests {
                 uploaded: 0,
                 downloaded: 0,
                 ratio: None,
+                save_path: String::new(),
+                completed_on: 0,
             }],
             members: Vec::new(),
             members_issue: false,

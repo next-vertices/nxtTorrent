@@ -145,7 +145,7 @@ impl TorrentClient for TransmissionClient {
                 json!({ "fields": ["hashString", "name", "status", "percentDone", "downloadDir",
                                     "totalSize", "rateDownload", "rateUpload", "error", "errorString", "isStalled",
                                     "peersConnected", "peersSendingToUs", "peersGettingFromUs", "trackerStats",
-                                    "uploadedEver", "downloadedEver", "addedDate"] }),
+                                    "uploadedEver", "downloadedEver", "addedDate", "doneDate"] }),
             )
             .await?;
         let list = a["torrents"]
@@ -197,6 +197,8 @@ impl TorrentClient for TransmissionClient {
                     uploaded: t["uploadedEver"].as_u64().unwrap_or(0),
                     downloaded: t["downloadedEver"].as_u64().unwrap_or(0),
                     added_on: t["addedDate"].as_u64().unwrap_or(0),
+                    save_path: t["downloadDir"].as_str().unwrap_or_default().to_owned(),
+                    completed_on: t["doneDate"].as_u64().unwrap_or(0),
                     message: if t["error"].as_i64().unwrap_or(0) != 0 {
                         crate::client::clean_message(t["errorString"].as_str().unwrap_or_default())
                     } else {

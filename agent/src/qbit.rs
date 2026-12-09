@@ -129,6 +129,8 @@ struct Raw {
     downloaded: u64,
     #[serde(default)]
     added_on: i64,
+    #[serde(default)]
+    completion_on: i64,
 }
 
 #[derive(Deserialize)]
@@ -358,6 +360,8 @@ impl TorrentClient for QbitClient {
                 uploaded: t.uploaded,
                 downloaded: t.downloaded,
                 added_on: u64::try_from(t.added_on).unwrap_or(0),
+                save_path: t.save_path.clone(),
+                completed_on: u64::try_from(t.completion_on).unwrap_or(0),
             })
             .collect())
     }

@@ -176,7 +176,7 @@
 
   // ----- Sélection -----
   const nodeLabels = $derived([...new Set((live.nodes ?? []).flatMap((n) => n.labels))].sort());
-  const selectable = $derived(items.filter((t) => t.managed));
+  const selectable = $derived(items);
   const selectedHashes = $derived(Object.keys(selected));
   const allOnPage = $derived(selectable.length > 0 && selectable.every((t) => selected[t.infohash]));
   const someOnPage = $derived(selectable.some((t) => selected[t.infohash]));
@@ -210,6 +210,7 @@
   }
   const pause = (hs) => act('pause', hs, (n) => tr('{n} torrent mis en pause.|{n} torrents mis en pause.', { n }));
   const resume = (hs) => act('resume', hs, (n) => tr('{n} torrent relancé.|{n} torrents relancés.', { n }));
+  const adopt = (hs) => act('adopt', hs, (n) => tr('{n} torrent pris en charge.|{n} torrents pris en charge.', { n }));
   const recheck = (hs) => act('recheck', hs, (n) => tr('Vérification des fichiers demandée pour {n} torrent.|Vérification des fichiers demandée pour {n} torrents.', { n }));
   const remove = () => act('remove', confirmRemove.hashes, (n) => tr('{n} torrent supprimé.|{n} torrents supprimés.', { n }));
 
@@ -318,7 +319,7 @@
               {@const st = STATUS[t.status] ?? { label: t.status, tone: 'neutral' }}
               {@const note = t.nodes.find((n) => n.message)?.message}
               <tr class:sel={selected[t.infohash]} class:unmanaged={!t.managed}>
-                <td class="cb"><Checkbox checked={Boolean(selected[t.infohash])} disabled={!t.managed} label={tr('Sélectionner {name}', { name: t.name })} onchange={(e) => toggleOne(t.infohash, e.currentTarget.checked)} /></td>
+                <td class="cb"><Checkbox checked={Boolean(selected[t.infohash])} label={tr('Sélectionner {name}', { name: t.name })} onchange={(e) => toggleOne(t.infohash, e.currentTarget.checked)} /></td>
                 <td class="name">
                   <span class="namerow">
                     {#if t.members?.length}
@@ -357,15 +358,14 @@
                     label={tr('Actions')}
                     items={[
                       { label: tr('Détails'), icon: 'info', onclick: () => (sheetHash = t.infohash) },
-                      ...(t.managed
-                        ? [
+                      ...(!t.managed ? [{ label: tr('Prendre en charge'), icon: 'check', onclick: () => adopt([t.infohash]) }] : []),
+                      ...[
                             t.paused ? { label: 'Reprendre', icon: 'play', onclick: () => resume([t.infohash]) } : { label: tr('Mettre en pause'), icon: 'pause', onclick: () => pause([t.infohash]) },
                             { label: tr('Revérifier les fichiers'), icon: 'refresh', onclick: () => recheck([t.infohash]) },
                             { label: tr('Labels et réplication'), icon: 'layers', onclick: () => (placeFor = [t]) },
                             { separator: true },
                             { label: 'Supprimer', icon: 'trash', danger: true, onclick: () => (confirmRemove = { hashes: [t.infohash], label: tr('« {name} »', { name: t.name }), members: t.members?.length ?? 0 }) },
-                          ]
-                        : []),
+                          ],
                     ]}
                   />
                 </td>
@@ -437,7 +437,7 @@
 {/if}
 
 {#if sheetHash}
-  <TorrentSheet hash={sheetHash} {items} onclose={() => (sheetHash = null)} onpause={(h) => pause([h])} onresume={(h) => resume([h])} onrecheck={(h) => recheck([h])} onplacement={(t) => (placeFor = [t])} onremove={(t) => { sheetHash = null; confirmRemove = { hashes: [t.infohash], label: tr('« {name} »', { name: t.name }), members: t.members?.length ?? 0 }; }} />
+  <TorrentSheet hash={sheetHash} {items} onclose={() => (sheetHash = null)} onpause={(h) => pause([h])} onresume={(h) => resume([h])} onrecheck={(h) => recheck([h])} onadopt={(h) => adopt([h])} onplacement={(t) => (placeFor = [t])} onremove={(t) => { sheetHash = null; confirmRemove = { hashes: [t.infohash], label: tr('« {name} »', { name: t.name }), members: t.members?.length ?? 0 }; }} />
 {/if}
 
 {#if placeFor}

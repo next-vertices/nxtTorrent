@@ -221,6 +221,8 @@ impl TorrentClient for DelugeClient {
                 downloaded: t["all_time_download"].as_u64().unwrap_or(0),
                 // Deluge donne la date en secondes (décimales possibles).
                 added_on: t["time_added"].as_f64().map_or(0, |v| v.max(0.0) as u64),
+                save_path: t["save_path"].as_str().unwrap_or_default().to_owned(),
+                completed_on: 0,
             })
             .collect())
     }

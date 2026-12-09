@@ -443,6 +443,12 @@ pub fn describe(r: &AuditRow, names: &Names) -> Described {
                 format!("Torrent {} ajouté", names.torrent(d)),
                 String::new(),
             ),
+            "torrent_adopted" => (
+                "torrents",
+                Info,
+                format!("Torrent {} pris en charge (ajouté hors nxtTorrent)", names.torrent(first)),
+                String::new(),
+            ),
             "torrent_removed" => (
                 "torrents",
                 Info,

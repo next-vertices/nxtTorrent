@@ -59,6 +59,10 @@ message TorrentInfo {
   uint64 uploaded = 15;       // octets envoyés depuis l'ajout du torrent au client
   uint64 downloaded = 16;     // octets téléchargés depuis l'ajout
   uint64 added_on = 17;       // date d'ajout au client, secondes Unix (0 = inconnue)
+  // Dossier de téléchargement TEL QUE LE CLIENT LE VOIT (informatif, jamais utilisé comme chemin de commande), et date de
+  // fin (secondes Unix, 0 = inconnue ou pas terminé).
+  string save_path = 18;
+  uint64 completed_on = 19;
 }
 
 enum Reachability {
